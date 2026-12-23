@@ -5,8 +5,8 @@ import com.tacz.guns.network.message.ServerMessageSound;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.level.ChunkPos;
 
 public class SoundManager {
     /**
@@ -103,10 +103,20 @@ public class SoundManager {
         if (sourceEntity.level() instanceof ServerLevel serverLevel) {
             BlockPos pos = sourceEntity.blockPosition();
             ServerMessageSound soundMessage = new ServerMessageSound(sourceEntity.getId(), gunId, gunDisplayId, soundName, volume, pitch, distance);
-            serverLevel.getChunkSource().chunkMap.getPlayers(new ChunkPos(pos.getX() >> 4, pos.getZ() >> 4), false).stream()
-                    .filter(p -> p.distanceToSqr(pos.getX(), pos.getY(), pos.getZ()) < distance * distance)
-                    .filter(p -> p.getId() != sourceEntity.getId())
-                    .forEach(p -> NetworkHandler.sendToClientPlayer(soundMessage, p));
+            // 26.4.1: ChunkMap.getPlayers() passes through PlayerChunkSender.isPending(),
+            // which logs an ERROR ("This should not be called") on every shot. Use the
+            // player list directly, with the same same-dimension / distance / not-self rules.
+            for (ServerPlayer p : serverLevel.getServer().getPlayerList().getPlayers()) {
+                if (p.level() != serverLevel) {
+                    continue;
+                }
+                if (p.getId() == sourceEntity.getId()) {
+                    continue;
+                }
+                if (p.distanceToSqr(pos.getX(), pos.getY(), pos.getZ()) < distance * distance) {
+                    NetworkHandler.sendToClientPlayer(soundMessage, p);
+                }
+            }
         }
     }
 }
