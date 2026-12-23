@@ -45,6 +45,18 @@ public class GunHudOverlay {
 
     private static final int MAX_AMMO_COUNT = 9999;
 
+    // 每帧渲染的 HUD 文本缓存：只有数值/样式变化时才重新 format/计算宽度。
+    private static int cachedAmmoCount = Integer.MIN_VALUE;
+    private static int cachedAmmoMax = -1;
+    private static boolean cachedAmmoPercent = false;
+    private static String cachedAmmoText = null;
+    private static int cachedInvCount = Integer.MIN_VALUE;
+    private static boolean cachedInvUse = false;
+    private static boolean cachedInvInfinite = false;
+    private static String cachedInvText = null;
+    private static String cachedVersionLine = null;
+    private static float cachedVersionScale = 0.5f;
+
     public static void render(GuiGraphicsExtractor graphics, float partialTick) {
         if (!RenderConfig.GUN_HUD_ENABLE.get()) {
             return;
@@ -94,20 +106,39 @@ public class GunHudOverlay {
         int inventoryAmmoCountColor = (!useInventoryAmmo && useDummyAmmo) ? 0xFF55FFFF : 0xFFAAAAAA;
 
         // 当前弹药数文本
-        String currentAmmoCountText;
-        if (display != null && display.getAmmoCountStyle() == AmmoCountStyle.PERCENT) {
-            currentAmmoCountText = CURRENT_AMMO_FORMAT_PERCENT.format(
-                    (float) ammoCount / (cacheMaxAmmoCount == 0 ? 1f : cacheMaxAmmoCount));
-        } else {
-            currentAmmoCountText = CURRENT_AMMO_FORMAT.format(ammoCount);
+        boolean percentStyle = display != null && display.getAmmoCountStyle() == AmmoCountStyle.PERCENT;
+        if (cachedAmmoText == null || percentStyle != cachedAmmoPercent
+                || ammoCount != cachedAmmoCount || cacheMaxAmmoCount != cachedAmmoMax) {
+            cachedAmmoPercent = percentStyle;
+            cachedAmmoCount = ammoCount;
+            cachedAmmoMax = cacheMaxAmmoCount;
+            if (percentStyle) {
+                cachedAmmoText = CURRENT_AMMO_FORMAT_PERCENT.format(
+                        (float) ammoCount / (cacheMaxAmmoCount == 0 ? 1f : cacheMaxAmmoCount));
+            } else {
+                cachedAmmoText = CURRENT_AMMO_FORMAT.format(ammoCount);
+            }
         }
+        String currentAmmoCountText = cachedAmmoText;
 
         // 备弹文本: 背包直读模式不显示备弹; 无限备弹显示 ∞
-        String inventoryAmmoCountText = useInventoryAmmo ? ""
-                : INVENTORY_AMMO_FORMAT.format(Math.min(cacheInventoryAmmoCount, MAX_AMMO_COUNT));
-        if (!useInventoryAmmo && gunData.getReloadData().isInfinite()) {
-            inventoryAmmoCountText = "\u221e";
+        int invDisplayCount = Math.min(cacheInventoryAmmoCount, MAX_AMMO_COUNT);
+        boolean invInfinite = !useInventoryAmmo && gunData.getReloadData().isInfinite();
+        if (cachedInvText == null || useInventoryAmmo != cachedInvUse
+                || invDisplayCount != cachedInvCount || invInfinite != cachedInvInfinite) {
+            cachedInvUse = useInventoryAmmo;
+            cachedInvCount = invDisplayCount;
+            cachedInvInfinite = invInfinite;
+            if (useInventoryAmmo) {
+                cachedInvText = "";
+            } else if (invInfinite) {
+                cachedInvText = "\u221e";
+            } else {
+                cachedInvText = INVENTORY_AMMO_FORMAT.format(invDisplayCount);
+            }
         }
+        String inventoryAmmoCountText = cachedInvText;
+        int currentAmmoTextWidth = mc.font.width(currentAmmoCountText);
 
         Font font = mc.font;
         Matrix3x2fStack poseStack = graphics.pose();
@@ -126,7 +157,7 @@ public class GunHudOverlay {
         poseStack.pushMatrix();
         poseStack.scale(0.8f, 0.8f);
         graphics.text(font, inventoryAmmoCountText,
-                (int) ((width - 68 + font.width(currentAmmoCountText) * 1.5f) / 0.8f),
+                (int) ((width - 68 + currentAmmoTextWidth * 1.5f) / 0.8f),
                 (int) ((height - 43) / 0.8f), inventoryAmmoCountColor, false);
         poseStack.popMatrix();
 
@@ -142,19 +173,25 @@ public class GunHudOverlay {
         // 这里不截断（版本号被截掉反而不利于反馈问题），改为按可用宽度自适应缩小字号：
         // 以 0.5 为上限，必要时等比缩小，下限 0.25 以免小到看不清。
         // 可用宽度取 70 - 2 的安全边距，与竖线/弹药数那一列的左边界对齐。
-        String versionLine = versionText();
-        final int versionAvailable = 70 - 2;
-        int versionRawWidth = font.width(versionLine);
-        float versionScale = 0.5f;
-        if (versionRawWidth * versionScale > versionAvailable) {
-            versionScale = Math.max(0.25f, versionAvailable / (float) versionRawWidth);
-            // 缩到下限仍放不下（枪包/附属自定义了超长版本号）时才截断，
-            // 保证无论如何都不会画出屏幕。
+        if (cachedVersionLine == null) {
+            String versionLine = versionText();
+            final int versionAvailable = 70 - 2;
+            int versionRawWidth = font.width(versionLine);
+            float versionScale = 0.5f;
             if (versionRawWidth * versionScale > versionAvailable) {
-                int budget = (int) (versionAvailable / versionScale);
-                versionLine = font.plainSubstrByWidth(versionLine, budget - font.width("...")) + "...";
+                versionScale = Math.max(0.25f, versionAvailable / (float) versionRawWidth);
+                // 缩到下限仍放不下（枪包/附属自定义了超长版本号）时才截断，
+                // 保证无论如何都不会画出屏幕。
+                if (versionRawWidth * versionScale > versionAvailable) {
+                    int budget = (int) (versionAvailable / versionScale);
+                    versionLine = font.plainSubstrByWidth(versionLine, budget - font.width("...")) + "...";
+                }
             }
+            cachedVersionLine = versionLine;
+            cachedVersionScale = versionScale;
         }
+        String versionLine = cachedVersionLine;
+        float versionScale = cachedVersionScale;
         poseStack.pushMatrix();
         poseStack.scale(versionScale, versionScale);
         graphics.text(font, versionLine,
@@ -188,7 +225,7 @@ public class GunHudOverlay {
             default -> FIRE_MODE_SEMI;
         };
         graphics.blit(GuiPipeline.TEXTURED, fireModeTexture,
-                (int) (width - 68.5 + font.width(currentAmmoCountText) * 1.5), height - 38,
+                (int) (width - 68.5 + currentAmmoTextWidth * 1.5), height - 38,
                 0.0F, 0.0F, 10, 10, 10, 10);
     }
 

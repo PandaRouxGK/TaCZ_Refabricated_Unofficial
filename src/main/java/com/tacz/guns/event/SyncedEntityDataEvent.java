@@ -15,7 +15,6 @@ import net.minecraft.world.entity.player.Player;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.stream.Collectors;
 
 public final class SyncedEntityDataEvent {
     public static void onStartTracking(Entity entity, ServerPlayer player) {
@@ -81,12 +80,28 @@ public final class SyncedEntityDataEvent {
             if (entries.isEmpty()) {
                 continue;
             }
-            List<DataEntry<?, ?>> selfEntries = entries.stream().filter(entry -> entry.getKey().syncMode().isSelf()).collect(Collectors.toList());
-            if (!selfEntries.isEmpty() && entity instanceof ServerPlayer) {
-                NetworkHandler.sendToClientPlayer(new ServerMessageUpdateEntityData(entity.getId(), selfEntries), (ServerPlayer) entity);
+            // 单次遍历分拣，避免每个脏实体每 tick 分配两个 Stream 和两个列表。
+            List<DataEntry<?, ?>> selfEntries = null;
+            List<DataEntry<?, ?>> trackingEntries = null;
+            for (DataEntry<?, ?> entry : entries) {
+                var mode = entry.getKey().syncMode();
+                if (mode.isSelf()) {
+                    if (selfEntries == null) {
+                        selfEntries = new java.util.ArrayList<>(entries.size());
+                    }
+                    selfEntries.add(entry);
+                }
+                if (mode.isTracking()) {
+                    if (trackingEntries == null) {
+                        trackingEntries = new java.util.ArrayList<>(entries.size());
+                    }
+                    trackingEntries.add(entry);
+                }
             }
-            List<DataEntry<?, ?>> trackingEntries = entries.stream().filter(entry -> entry.getKey().syncMode().isTracking()).collect(Collectors.toList());
-            if (!trackingEntries.isEmpty()) {
+            if (selfEntries != null && entity instanceof ServerPlayer serverPlayer) {
+                NetworkHandler.sendToClientPlayer(new ServerMessageUpdateEntityData(entity.getId(), selfEntries), serverPlayer);
+            }
+            if (trackingEntries != null) {
                 NetworkHandler.sendToTrackingEntity(new ServerMessageUpdateEntityData(entity.getId(), trackingEntries), entity);
             }
             holder.clean();

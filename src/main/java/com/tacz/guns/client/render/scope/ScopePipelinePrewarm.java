@@ -49,6 +49,8 @@ public final class ScopePipelinePrewarm {
     /** 失败退避：同一条管线失败后隔 200 tick 再试（防止每 tick 重编刷屏+卡帧）。 */
     private static final Map<RenderPipeline, Long> FAILED_BACKOFF = new LinkedHashMap<>();
     private static long tickCount = 0;
+    /** 只有某条管线的状态真正变化后才在 tick 末尾重建摘要串，常态零分配。 */
+    private static boolean stateDirty = false;
 
     private static boolean bypassFieldChecked = false;
     @Nullable
@@ -107,7 +109,10 @@ public final class ScopePipelinePrewarm {
     }
 
     private static void setState(RenderPipeline pipeline, String state) {
-        LAST_STATE.put(pipeline, state);
+        String previous = LAST_STATE.put(pipeline, state);
+        if (previous == null || !previous.equals(state)) {
+            stateDirty = true;
+        }
     }
 
     /**
@@ -115,9 +120,10 @@ public final class ScopePipelinePrewarm {
      * PENDING/FAILED（资源重载抖掉缓存）或恢复时各打一行。
      */
     private static void logStateChangeIfAny() {
-        if (LAST_STATE.isEmpty()) {
+        if (!stateDirty || LAST_STATE.isEmpty()) {
             return;
         }
+        stateDirty = false;
         StringBuilder bad = new StringBuilder();
         int ok = 0;
         for (Map.Entry<RenderPipeline, String> e : LAST_STATE.entrySet()) {

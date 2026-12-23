@@ -74,6 +74,14 @@ public class TableRecipeManager extends CommonDataManager<TableRecipe> {
 
     /** 旧目录的扫描器。与父类那个 {@code recipe} 扫描器<b>并列</b>使用，不是替代。 */
     private static final FileToIdConverter LEGACY_CONVERTER = FileToIdConverter.json(LEGACY_RECIPE_DIRECTORY);
+    /** 当前目录扫描器，与父类一致。 */
+    private static final FileToIdConverter CURRENT_CONVERTER = FileToIdConverter.json("recipe");
+    /**
+     * 原版配方全部位于 {@code minecraft} 命名空间，且不可能是工作台配方。
+     * 在打开/解析之前直接跳过这 1500+ 个文件，避免每次数据重载都白白读取和解析一遍
+     * （下面 apply 仍会按 type 过滤其他命名空间里的外来配方）。
+     */
+    private static final java.util.function.Predicate<Identifier> NON_VANILLA = id -> !"minecraft".equals(id.getNamespace());
 
     private final java.util.function.Predicate<Identifier> registryAllows;
 
@@ -103,8 +111,9 @@ public class TableRecipeManager extends CommonDataManager<TableRecipe> {
     @Override
     protected Map<Identifier, JsonElement> prepare(ResourceManager pResourceManager, ProfilerFiller pProfiler) {
         Map<Identifier, JsonElement> legacy =
-                ResourceScanner.scanDirectory(pResourceManager, LEGACY_CONVERTER, CommonAssetsManager.GSON);
-        Map<Identifier, JsonElement> current = super.prepare(pResourceManager, pProfiler);
+                ResourceScanner.scanDirectory(pResourceManager, LEGACY_CONVERTER, CommonAssetsManager.GSON, NON_VANILLA);
+        Map<Identifier, JsonElement> current =
+                ResourceScanner.scanDirectory(pResourceManager, CURRENT_CONVERTER, CommonAssetsManager.GSON, NON_VANILLA);
         if (legacy.isEmpty()) {
             return current;
         }

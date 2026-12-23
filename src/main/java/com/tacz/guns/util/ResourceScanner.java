@@ -34,10 +34,21 @@ public class ResourceScanner {
     }
 
     public static Map<Identifier, JsonElement> scanDirectory(ResourceManager pResourceManager, FileToIdConverter filetoidconverter, Gson pGson) {
+        return scanDirectory(pResourceManager, filetoidconverter, pGson, id -> true);
+    }
+
+    /**
+     * 同 {@link #scanDirectory(ResourceManager, FileToIdConverter, Gson)}，但先按数据 ID 过滤：
+     * 被过滤掉的文件不会被打开、也不会被 JSON 解析（ID 仍由文件名直接算出）。
+     */
+    public static Map<Identifier, JsonElement> scanDirectory(ResourceManager pResourceManager, FileToIdConverter filetoidconverter, Gson pGson, java.util.function.Predicate<Identifier> idFilter) {
         Map<Identifier, JsonElement> output = Maps.newHashMap();
         for (Map.Entry<Identifier, Resource> entry : filetoidconverter.listMatchingResources(pResourceManager).entrySet()) {
             Identifier resourcelocation = entry.getKey();
             Identifier resourcelocation1 = filetoidconverter.fileToId(resourcelocation);
+            if (!idFilter.test(resourcelocation1)) {
+                continue;
+            }
 
             try (Reader reader = entry.getValue().openAsReader()) {
                 JsonElement jsonelement = parseLenient(pGson, reader);
